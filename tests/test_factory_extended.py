@@ -373,6 +373,51 @@ class TestTypesParsers:
         assert result.OPTIONS is not None
         assert "VALUE1" in result.OPTIONS
 
+    def test_enum_message_to_bytes_with_enum_member(self):
+        """Test EnumMessage.to_bytes accepts an enum member."""
+
+        class TestEnum(SamsungEnum):
+            VALUE1 = 1
+            VALUE2 = 2
+
+        class TestEnumMessage(EnumMessage):
+            MESSAGE_ENUM = TestEnum
+
+        assert TestEnumMessage.to_bytes(TestEnum.VALUE2) == b"\x02"
+
+    def test_enum_message_to_bytes_with_raw_int(self):
+        """Test EnumMessage.to_bytes coerces a raw int to the enum."""
+
+        class TestEnum(SamsungEnum):
+            VALUE1 = 1
+            VALUE2 = 2
+
+        class TestEnumMessage(EnumMessage):
+            MESSAGE_ENUM = TestEnum
+
+        assert TestEnumMessage.to_bytes(2) == b"\x02"
+
+    def test_enum_message_to_bytes_with_invalid_raw_value(self):
+        """Test EnumMessage.to_bytes rejects a raw value outside the enum."""
+
+        class TestEnum(SamsungEnum):
+            VALUE1 = 1
+
+        class TestEnumMessage(EnumMessage):
+            MESSAGE_ENUM = TestEnum
+
+        with pytest.raises(ValueError):
+            TestEnumMessage.to_bytes(99)
+
+    def test_enum_message_to_bytes_missing_enum(self):
+        """Test EnumMessage.to_bytes without MESSAGE_ENUM raises for raw values."""
+
+        class BadEnumMessage(EnumMessage):
+            pass
+
+        with pytest.raises(ValueError, match="does not have a MESSAGE_ENUM"):
+            BadEnumMessage.to_bytes(1)
+
     def test_enum_message_invalid_value_uses_default(self):
         """Test EnumMessage with invalid value uses ENUM_DEFAULT."""
 

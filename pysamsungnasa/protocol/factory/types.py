@@ -249,8 +249,16 @@ class EnumMessage(BaseMessage):
             )
 
     @classmethod
-    def to_bytes(cls, value: SamsungEnum) -> bytes:
+    def to_bytes(cls, value: SamsungEnum | int) -> bytes:
         """Convert an enum value into bytes."""
+        if not isinstance(value, SamsungEnum):
+            if cls.MESSAGE_ENUM is None:
+                raise ValueError(f"{cls.__name__} does not have a MESSAGE_ENUM defined.")
+            if not isinstance(cls.MESSAGE_ENUM, type) or not issubclass(cls.MESSAGE_ENUM, SamsungEnum):
+                raise TypeError(f"{cls.__name__}.MESSAGE_ENUM must be a SamsungEnum subclass.")
+            # Accept raw values (e.g. ints passed by API/service callers) and
+            # coerce them to the message's enum type before encoding.
+            value = cls.MESSAGE_ENUM(value)
         return bytes([value.value])
 
 
