@@ -141,6 +141,35 @@ from pysamsungnasa.protocol.factory.messages.indoor import IndoorCurrentTemperat
 device.remove_packet_callback(IndoorCurrentTemperature, on_temp_change)
 ```
 
+#### `subscribe_message(message: type[BaseMessage], callback: Callable) -> Callable[[], None]`
+
+Call `callback` whenever this device reports `message`. Only message classes are accepted, so every message used is defined (and documented) in the library; anything else raises `TypeError`. Returns a function that ends the subscription.
+
+```python
+from pysamsungnasa.protocol.factory.messages.indoor import InOperationPowerMessage
+
+def on_power(device, **kwargs):
+    print(f"{device.address} power: {kwargs['packet'].VALUE}")
+
+unsubscribe = device.subscribe_message(InOperationPowerMessage, on_power)
+...
+unsubscribe()
+```
+
+The callback receives:
+- `device` - The device object
+- `**kwargs` - The parsed packet's details, including `packet`, `messageNumber`, `source` and `dest`
+
+Subscribing the same callback twice has no extra effect.
+
+#### `unsubscribe_message(message: type[BaseMessage], callback: Callable) -> None`
+
+End a subscription made with `subscribe_message`. Unsubscribing a callback that is not subscribed does nothing.
+
+```python
+device.unsubscribe_message(InOperationPowerMessage, on_power)
+```
+
 #### `async get_configuration() -> None`
 
 Request device FSV configuration from the device.

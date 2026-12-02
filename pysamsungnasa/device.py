@@ -8,6 +8,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, UTC
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from .config import NasaConfig
@@ -19,6 +20,20 @@ if TYPE_CHECKING:
     from .nasa_client import NasaClient
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def message_id_of(message: type[BaseMessage]) -> int:
+    """Return the message ID of a message class.
+
+    Subscriptions take message classes only, so every message they use is
+    defined (and documented) in the library.
+
+    Raises:
+        TypeError: If ``message`` is not a message class with a message ID.
+    """
+    if not isinstance(message, type) or not issubclass(message, BaseMessage) or message.MESSAGE_ID is None:
+        raise TypeError(f"Expected a message class with a MESSAGE_ID, got {message!r}")
+    return message.MESSAGE_ID
 
 
 @dataclass
@@ -111,6 +126,42 @@ class NasaDevice:
         assert message.MESSAGE_ID is not None
         if message.MESSAGE_ID in self._packet_callbacks and callback in self._packet_callbacks[message.MESSAGE_ID]:
             self._packet_callbacks[message.MESSAGE_ID].remove(callback)
+
+    def subscribe_message(self, message: type[BaseMessage], callback: Callable) -> Callable[[], None]:
+        """Call ``callback`` whenever this device reports ``message``.
+
+        The callback is called as ``callback(device, **packet)``, where
+        ``packet`` holds the parsed packet's details (``messageNumber``,
+        ``packet``, ``source``, ``dest``, ...). Subscribing the same callback
+        twice has no extra effect.
+
+        Args:
+            message: Message class (subclass of BaseMessage) to listen for.
+            callback: Function to call when the message is received.
+
+        Returns:
+            A function that ends this subscription.
+
+        Raises:
+            TypeError: If ``message`` is not a message class.
+        """
+        message_id = message_id_of(message)
+        callbacks = self._packet_callbacks.setdefault(message_id, [])
+        if callback not in callbacks:
+            callbacks.append(callback)
+        return partial(self.unsubscribe_message, message, callback)
+
+    def unsubscribe_message(self, message: type[BaseMessage], callback: Callable) -> None:
+        """Stop calling ``callback`` for ``message`` from this device.
+
+        Unsubscribing a callback that is not subscribed does nothing.
+
+        Raises:
+            TypeError: If ``message`` is not a message class.
+        """
+        callbacks = self._packet_callbacks.get(message_id_of(message), [])
+        if callback in callbacks:
+            callbacks.remove(callback)
 
     def remove_device_callback(self, callback: Callable):
         """Remove a device callback."""
@@ -330,7 +381,7 @@ class NasaDevice:
             except Exception:
                 _LOGGER.exception("Error in device %s callback", self.address)
         if message_number in self._packet_callbacks:
-            for callback in self._packet_callbacks[message_number]:
+            for callback in list(self._packet_callbacks[message_number]):
                 try:
                     callback(self, **kwargs)
                 except Exception:
