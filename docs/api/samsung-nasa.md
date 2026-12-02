@@ -46,6 +46,23 @@ Disconnect from the NASA network.
 await nasa.stop()
 ```
 
+#### `subscribe_message(message: type[BaseMessage], callback: Callable) -> Callable[[], None]`
+Call `callback` whenever **any** device reports `message`, including devices that have not been added. Use this for messages one device reports that matter to another (for example the outdoor unit's compressor state for an indoor unit's zone). Only message classes are accepted; anything else raises `TypeError`. Returns a function that ends the subscription.
+
+```python
+from pysamsungnasa.protocol.factory.messages.outdoor import OutdoorCompressor1LoadMessage
+
+def on_compressor(**kwargs):
+    print(f"{kwargs['source']} compressor: {kwargs['packet'].VALUE}")
+
+unsubscribe = nasa.subscribe_message(OutdoorCompressor1LoadMessage, on_compressor)
+```
+
+The callback receives keyword arguments only: the parsed packet's details, including `source` (the reporting device's address), `packet` and `messageNumber`. An exception in a callback is logged and does not stop other callbacks.
+
+#### `unsubscribe_message(message: type[BaseMessage], callback: Callable)`
+End a subscription made with `subscribe_message`. Unsubscribing a callback that is not subscribed does nothing.
+
 #### `async send_message(destination, request_type, messages)`
 Send a raw message to a device.
 
@@ -113,6 +130,21 @@ device.add_packet_callback(IndoorCurrentTemperature, on_temp)
 
 #### `remove_packet_callback(message: type[BaseMessage], callback: Callable)`
 Unregister a message callback.
+
+#### `subscribe_message(message: type[BaseMessage], callback: Callable) -> Callable[[], None]`
+Call `callback` whenever this device reports `message`; returns a function that ends the subscription. Only message classes are accepted.
+
+```python
+from pysamsungnasa.protocol.factory.messages.indoor import InOperationPowerMessage
+
+def on_power(device, **kwargs):
+    print(f"Power: {kwargs['packet'].VALUE}")
+
+unsubscribe = device.subscribe_message(InOperationPowerMessage, on_power)
+```
+
+#### `unsubscribe_message(message: type[BaseMessage], callback: Callable)`
+End a subscription made with `subscribe_message`.
 
 #### `async get_configuration()`
 Request device FSV configuration.

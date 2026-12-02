@@ -245,8 +245,11 @@ class NasaPacketParser:
             # some devices can mirror the state of another device (indoor units for current action)
             # broadcast this via the packet handlers
             if msg_number in self._packet_listeners:
-                for listener in self._packet_listeners[msg_number]:
-                    listener(**handler_kwargs)
+                for listener in list(self._packet_listeners[msg_number]):
+                    try:
+                        listener(**handler_kwargs)
+                    except Exception:
+                        _LOGGER.exception("Error in packet listener for message %s", formatted_msg_number)
 
     async def parse_packet(self, packet_data: bytes):
         """Parse a NASA packet and process its contents."""

@@ -2,14 +2,16 @@
 
 import logging
 from collections.abc import Callable
+from functools import partial
 from typing import Any
 
 from .config import NasaConfig
-from .device import NasaDevice
+from .device import NasaDevice, message_id_of
 from .helpers import Address, is_coroutine_function
 from .nasa_client import NasaClient
 from .protocol.enum import AddressClass, DataType
 from .protocol.factory import SendMessage
+from .protocol.factory.types import BaseMessage
 from .protocol.parser import NasaPacketParser
 
 _LOGGER = logging.getLogger(__name__)
@@ -67,6 +69,38 @@ class SamsungNasa:
                     self.new_device_event_handler(self.devices[kwargs["source"]])
             except Exception:
                 _LOGGER.exception("Error in new device event handler")
+
+    def subscribe_message(self, message: type[BaseMessage], callback: Callable) -> Callable[[], None]:
+        """Call ``callback`` whenever any device reports ``message``.
+
+        Unlike ``NasaDevice.subscribe_message``, this hears the message from
+        every device on the bus, including devices that have not been added.
+        The callback is called with keyword arguments only: the parsed
+        packet's details, including ``source`` (the reporting device's
+        address), ``messageNumber`` and ``packet``.
+
+        Args:
+            message: Message class (subclass of BaseMessage) to listen for.
+            callback: Function to call when the message is received.
+
+        Returns:
+            A function that ends this subscription.
+
+        Raises:
+            TypeError: If ``message`` is not a message class.
+        """
+        self.parser.add_packet_listener(message_id_of(message), callback)
+        return partial(self.unsubscribe_message, message, callback)
+
+    def unsubscribe_message(self, message: type[BaseMessage], callback: Callable) -> None:
+        """Stop calling ``callback`` for ``message`` from any device.
+
+        Unsubscribing a callback that is not subscribed does nothing.
+
+        Raises:
+            TypeError: If ``message`` is not a message class.
+        """
+        self.parser.remove_packet_listener(message_id_of(message), callback)
 
     async def start(self):
         """Start the NASA protocol."""
