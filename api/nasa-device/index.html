@@ -1267,6 +1267,28 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#subscribe_messagemessage-typebasemessage-callback-callable-callable-none" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        subscribe_message(message: type[BaseMessage], callback: Callable) -&gt; Callable[[], None]
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#unsubscribe_messagemessage-typebasemessage-callback-callable-none" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        unsubscribe_message(message: type[BaseMessage], callback: Callable) -&gt; None
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#async-get_configuration-none" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1829,6 +1851,25 @@
 <div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">pysamsungnasa.protocol.factory.messages.indoor</span><span class="w"> </span><span class="kn">import</span> <span class="n">IndoorCurrentTemperature</span>
 
 <span class="n">device</span><span class="o">.</span><span class="n">remove_packet_callback</span><span class="p">(</span><span class="n">IndoorCurrentTemperature</span><span class="p">,</span> <span class="n">on_temp_change</span><span class="p">)</span>
+</code></pre></div>
+<h4 id="subscribe_messagemessage-typebasemessage-callback-callable-callable-none"><code>subscribe_message(message: type[BaseMessage], callback: Callable) -&gt; Callable[[], None]</code><a class="headerlink" href="#subscribe_messagemessage-typebasemessage-callback-callable-callable-none" title="Permanent link">&para;</a></h4>
+<p>Call <code>callback</code> whenever this device reports <code>message</code>. Only message classes are accepted, so every message used is defined (and documented) in the library; anything else raises <code>TypeError</code>. Returns a function that ends the subscription.</p>
+<div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">pysamsungnasa.protocol.factory.messages.indoor</span><span class="w"> </span><span class="kn">import</span> <span class="n">InOperationPowerMessage</span>
+
+<span class="k">def</span><span class="w"> </span><span class="nf">on_power</span><span class="p">(</span><span class="n">device</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">):</span>
+    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">device</span><span class="o">.</span><span class="n">address</span><span class="si">}</span><span class="s2"> power: </span><span class="si">{</span><span class="n">kwargs</span><span class="p">[</span><span class="s1">'packet'</span><span class="p">]</span><span class="o">.</span><span class="n">VALUE</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+
+<span class="n">unsubscribe</span> <span class="o">=</span> <span class="n">device</span><span class="o">.</span><span class="n">subscribe_message</span><span class="p">(</span><span class="n">InOperationPowerMessage</span><span class="p">,</span> <span class="n">on_power</span><span class="p">)</span>
+<span class="o">...</span>
+<span class="n">unsubscribe</span><span class="p">()</span>
+</code></pre></div>
+<p>The callback receives:
+- <code>device</code> - The device object
+- <code>**kwargs</code> - The parsed packet's details, including <code>packet</code>, <code>messageNumber</code>, <code>source</code> and <code>dest</code></p>
+<p>Subscribing the same callback twice has no extra effect.</p>
+<h4 id="unsubscribe_messagemessage-typebasemessage-callback-callable-none"><code>unsubscribe_message(message: type[BaseMessage], callback: Callable) -&gt; None</code><a class="headerlink" href="#unsubscribe_messagemessage-typebasemessage-callback-callable-none" title="Permanent link">&para;</a></h4>
+<p>End a subscription made with <code>subscribe_message</code>. Unsubscribing a callback that is not subscribed does nothing.</p>
+<div class="highlight"><pre><span></span><code><span class="n">device</span><span class="o">.</span><span class="n">unsubscribe_message</span><span class="p">(</span><span class="n">InOperationPowerMessage</span><span class="p">,</span> <span class="n">on_power</span><span class="p">)</span>
 </code></pre></div>
 <h4 id="async-get_configuration-none"><code>async get_configuration() -&gt; None</code><a class="headerlink" href="#async-get_configuration-none" title="Permanent link">&para;</a></h4>
 <p>Request device FSV configuration from the device.</p>

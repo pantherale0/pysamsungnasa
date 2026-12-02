@@ -1156,6 +1156,28 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#subscribe_messagemessage-typebasemessage-callback-callable-callable-none" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        subscribe_message(message: type[BaseMessage], callback: Callable) -&gt; Callable[[], None]
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#unsubscribe_messagemessage-typebasemessage-callback-callable" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        unsubscribe_message(message: type[BaseMessage], callback: Callable)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#async-send_messagedestination-request_type-messages" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1321,6 +1343,28 @@
     <span class="md-ellipsis">
       
         remove_packet_callback(message: type[BaseMessage], callback: Callable)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#subscribe_messagemessage-typebasemessage-callback-callable-callable-none_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        subscribe_message(message: type[BaseMessage], callback: Callable) -&gt; Callable[[], None]
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#unsubscribe_messagemessage-typebasemessage-callback-callable_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        unsubscribe_message(message: type[BaseMessage], callback: Callable)
       
     </span>
   </a>
@@ -2158,6 +2202,18 @@
 <p>Disconnect from the NASA network.</p>
 <div class="highlight"><pre><span></span><code><span class="k">await</span> <span class="n">nasa</span><span class="o">.</span><span class="n">stop</span><span class="p">()</span>
 </code></pre></div>
+<h4 id="subscribe_messagemessage-typebasemessage-callback-callable-callable-none"><code>subscribe_message(message: type[BaseMessage], callback: Callable) -&gt; Callable[[], None]</code><a class="headerlink" href="#subscribe_messagemessage-typebasemessage-callback-callable-callable-none" title="Permanent link">&para;</a></h4>
+<p>Call <code>callback</code> whenever <strong>any</strong> device reports <code>message</code>, including devices that have not been added. Use this for messages one device reports that matter to another (for example the outdoor unit's compressor state for an indoor unit's zone). Only message classes are accepted; anything else raises <code>TypeError</code>. Returns a function that ends the subscription.</p>
+<div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">pysamsungnasa.protocol.factory.messages.outdoor</span><span class="w"> </span><span class="kn">import</span> <span class="n">OutdoorCompressor1LoadMessage</span>
+
+<span class="k">def</span><span class="w"> </span><span class="nf">on_compressor</span><span class="p">(</span><span class="o">**</span><span class="n">kwargs</span><span class="p">):</span>
+    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">kwargs</span><span class="p">[</span><span class="s1">'source'</span><span class="p">]</span><span class="si">}</span><span class="s2"> compressor: </span><span class="si">{</span><span class="n">kwargs</span><span class="p">[</span><span class="s1">'packet'</span><span class="p">]</span><span class="o">.</span><span class="n">VALUE</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+
+<span class="n">unsubscribe</span> <span class="o">=</span> <span class="n">nasa</span><span class="o">.</span><span class="n">subscribe_message</span><span class="p">(</span><span class="n">OutdoorCompressor1LoadMessage</span><span class="p">,</span> <span class="n">on_compressor</span><span class="p">)</span>
+</code></pre></div>
+<p>The callback receives keyword arguments only: the parsed packet's details, including <code>source</code> (the reporting device's address), <code>packet</code> and <code>messageNumber</code>. An exception in a callback is logged and does not stop other callbacks.</p>
+<h4 id="unsubscribe_messagemessage-typebasemessage-callback-callable"><code>unsubscribe_message(message: type[BaseMessage], callback: Callable)</code><a class="headerlink" href="#unsubscribe_messagemessage-typebasemessage-callback-callable" title="Permanent link">&para;</a></h4>
+<p>End a subscription made with <code>subscribe_message</code>. Unsubscribing a callback that is not subscribed does nothing.</p>
 <h4 id="async-send_messagedestination-request_type-messages"><code>async send_message(destination, request_type, messages)</code><a class="headerlink" href="#async-send_messagedestination-request_type-messages" title="Permanent link">&para;</a></h4>
 <p>Send a raw message to a device.</p>
 <div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">pysamsungnasa.protocol.factory</span><span class="w"> </span><span class="kn">import</span> <span class="n">SendMessage</span>
@@ -2205,6 +2261,17 @@
 </code></pre></div>
 <h4 id="remove_packet_callbackmessage-typebasemessage-callback-callable"><code>remove_packet_callback(message: type[BaseMessage], callback: Callable)</code><a class="headerlink" href="#remove_packet_callbackmessage-typebasemessage-callback-callable" title="Permanent link">&para;</a></h4>
 <p>Unregister a message callback.</p>
+<h4 id="subscribe_messagemessage-typebasemessage-callback-callable-callable-none_1"><code>subscribe_message(message: type[BaseMessage], callback: Callable) -&gt; Callable[[], None]</code><a class="headerlink" href="#subscribe_messagemessage-typebasemessage-callback-callable-callable-none_1" title="Permanent link">&para;</a></h4>
+<p>Call <code>callback</code> whenever this device reports <code>message</code>; returns a function that ends the subscription. Only message classes are accepted.</p>
+<div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">pysamsungnasa.protocol.factory.messages.indoor</span><span class="w"> </span><span class="kn">import</span> <span class="n">InOperationPowerMessage</span>
+
+<span class="k">def</span><span class="w"> </span><span class="nf">on_power</span><span class="p">(</span><span class="n">device</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">):</span>
+    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Power: </span><span class="si">{</span><span class="n">kwargs</span><span class="p">[</span><span class="s1">'packet'</span><span class="p">]</span><span class="o">.</span><span class="n">VALUE</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+
+<span class="n">unsubscribe</span> <span class="o">=</span> <span class="n">device</span><span class="o">.</span><span class="n">subscribe_message</span><span class="p">(</span><span class="n">InOperationPowerMessage</span><span class="p">,</span> <span class="n">on_power</span><span class="p">)</span>
+</code></pre></div>
+<h4 id="unsubscribe_messagemessage-typebasemessage-callback-callable_1"><code>unsubscribe_message(message: type[BaseMessage], callback: Callable)</code><a class="headerlink" href="#unsubscribe_messagemessage-typebasemessage-callback-callable_1" title="Permanent link">&para;</a></h4>
+<p>End a subscription made with <code>subscribe_message</code>.</p>
 <h4 id="async-get_configuration"><code>async get_configuration()</code><a class="headerlink" href="#async-get_configuration" title="Permanent link">&para;</a></h4>
 <p>Request device FSV configuration.</p>
 <div class="highlight"><pre><span></span><code><span class="k">await</span> <span class="n">device</span><span class="o">.</span><span class="n">get_configuration</span><span class="p">()</span>
