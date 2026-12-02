@@ -275,6 +275,9 @@ class NasaDevice:
         verify_tolerance: float = 0.05,
         source: str | None = None,
         destination: str | None = None,
+        verify_delay: float = 0.0,
+        verify_attempts: int = 1,
+        retries: int = 0,
     ) -> TransactionResult:
         """Write an attribute and report the transaction outcome.
 
@@ -290,6 +293,10 @@ class NasaDevice:
         after an ``"abandoned"`` outcome, recovering the true device state
         when the ACK was lost on the bus but the write was applied.
 
+        This is `write_attributes_confirmed` for a single value; see there for
+        ``verify_delay``, ``verify_attempts`` and ``retries``. ``device_value``
+        is the value read back, not a dict.
+
         Args:
             message_class: Message class to write.
             value: Value to write.
@@ -301,48 +308,128 @@ class NasaDevice:
             verify_tolerance: Absolute tolerance when comparing numeric values.
             source: Optional source address override.
             destination: Optional destination address override.
+            verify_delay: Seconds to wait before each read-back.
+            verify_attempts: Read-backs per send before the write counts as not applied.
+            retries: Times to send the write again when the device did not apply it.
         """
-        loop = asyncio.get_running_loop()
-        completion: asyncio.Future = loop.create_future()
-        await self.write_attribute(
-            message_class,
-            value,
+        result = await self.write_attributes_confirmed(
+            {message_class: value},
             mode=mode,
+            timeout=timeout,
+            verify=verify,
+            verify_timeout=verify_timeout,
+            verify_tolerance=verify_tolerance,
             source=source,
             destination=destination,
-            completion_future=completion,
+            verify_delay=verify_delay,
+            verify_attempts=verify_attempts,
+            retries=retries,
         )
-        try:
-            outcome = await asyncio.wait_for(completion, timeout=timeout)
-        except TimeoutError:
-            return TransactionResult(outcome="timeout")
-
-        result = TransactionResult(outcome=outcome)
-
-        # Verify after an ACK, and also after an abandoned write: a lost ACK
-        # does not prove the device failed to apply the value, and a read-back
-        # recovers the true state. A NACK means the device rejected the write,
-        # so there is nothing to verify.
-        if verify and outcome in ("ack", "abandoned"):
-            expected_value = message_class.parse_payload(message_class.to_bytes(value)).VALUE
-            try:
-                read_back = await asyncio.wait_for(
-                    self.get_attribute(message_class, requires_read=True),
-                    timeout=verify_timeout,
-                )
-            except TimeoutError, asyncio.TimeoutError:
-                result.verified = None
-                return result
-            result.device_value = read_back.VALUE
-            # bool is a subclass of int but compares by equality, not tolerance.
-            expected_numeric = isinstance(expected_value, (int, float)) and not isinstance(expected_value, bool)
-            read_numeric = isinstance(read_back.VALUE, (int, float)) and not isinstance(read_back.VALUE, bool)
-            if expected_numeric and read_numeric:
-                result.verified = abs(float(read_back.VALUE) - float(expected_value)) <= verify_tolerance
-            else:
-                result.verified = read_back.VALUE == expected_value
-
+        if isinstance(result.device_value, dict):
+            result.device_value = result.device_value[message_class]
         return result
+
+    async def write_attributes_confirmed(
+        self,
+        attributes: dict[type[BaseMessage], Any],
+        mode: DataType = DataType.WRITE,
+        timeout: float = 10.0,
+        verify: bool = False,
+        verify_timeout: float = 10.0,
+        verify_tolerance: float = 0.05,
+        source: str | None = None,
+        destination: str | None = None,
+        verify_delay: float = 0.0,
+        verify_attempts: int = 1,
+        retries: int = 0,
+    ) -> TransactionResult:
+        """Write several attributes in one packet and report the outcome.
+
+        Values that belong together (such as operation mode and power) should
+        go out in one packet: some units ignore one of them when they arrive
+        as separate packets.
+
+        With ``verify=True`` every value is read back after an ACK (or an
+        abandoned write) and compared with the message's
+        `BaseMessage.value_matches`. Units can take a moment to apply a
+        write, so ``verify_delay`` waits before each read-back and
+        ``verify_attempts`` reads up to that many times. If the device still
+        reports other values, the write is sent again up to ``retries`` times.
+        A read-back the device does not answer within ``verify_timeout``
+        leaves ``verified`` as None and is not resent; a NACK is never resent.
+
+        Args:
+            attributes: Message classes mapped to the values to write (at most 10).
+            mode: DataType for the write.
+            timeout: Seconds to wait for ACK/NACK/abandonment of each send.
+            verify: Read the values back from the device after an ACK.
+            verify_timeout: Seconds to wait for each read-back.
+            verify_tolerance: Absolute tolerance when comparing numeric values.
+            source: Optional source address override.
+            destination: Optional destination address override.
+            verify_delay: Seconds to wait before each read-back.
+            verify_attempts: Read-backs per send before the write counts as not applied.
+            retries: Times to send the write again when the device did not apply it.
+
+        Returns:
+            A `TransactionResult`; ``device_value`` maps each message class to
+            the value read back.
+        """
+        expected = {
+            message_class: message_class.parse_payload(message_class.to_bytes(value)).VALUE
+            for message_class, value in attributes.items()
+        }
+        loop = asyncio.get_running_loop()
+        result = TransactionResult(outcome="failed")
+        for _send in range(retries + 1):
+            completion: asyncio.Future = loop.create_future()
+            await self.write_attributes(
+                attributes,
+                mode=mode,
+                source=source,
+                destination=destination,
+                completion_future=completion,
+            )
+            try:
+                outcome = await asyncio.wait_for(completion, timeout=timeout)
+            except TimeoutError:
+                return TransactionResult(outcome="timeout")
+            result = TransactionResult(outcome=outcome)
+
+            # Verify after an ACK, and also after an abandoned write: a lost ACK
+            # does not prove the device failed to apply the value, and a read-back
+            # recovers the true state. A NACK means the device rejected the write,
+            # so there is nothing to verify.
+            if not verify or outcome not in ("ack", "abandoned"):
+                return result
+            for _read in range(verify_attempts):
+                if verify_delay:
+                    await asyncio.sleep(verify_delay)
+                reported = await self._read_back(expected, verify_timeout)
+                if reported is None:
+                    return result  # unanswered: unverified, and resending would not tell us more
+                result.device_value = reported
+                if all(
+                    message_class.value_matches(value, reported[message_class], tolerance=verify_tolerance)
+                    for message_class, value in expected.items()
+                ):
+                    result.verified = True
+                    return result
+            result.verified = False
+        return result
+
+    async def _read_back(
+        self, expected: dict[type[BaseMessage], Any], timeout: float
+    ) -> dict[type[BaseMessage], Any] | None:
+        """Read each message fresh from the device; None if one is not answered in time."""
+        reported = {}
+        for message_class in expected:
+            try:
+                message = await asyncio.wait_for(self.get_attribute(message_class, requires_read=True), timeout=timeout)
+            except TimeoutError:
+                return None
+            reported[message_class] = message.VALUE
+        return reported
 
     def handle_packet(self, *_nargs, **kwargs):
         """Handle a packet sent to this device from the parser."""

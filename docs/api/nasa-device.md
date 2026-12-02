@@ -170,6 +170,32 @@ End a subscription made with `subscribe_message`. Unsubscribing a callback that 
 device.unsubscribe_message(InOperationPowerMessage, on_power)
 ```
 
+#### `async write_attributes_confirmed(attributes: dict[type[BaseMessage], Any], ...) -> TransactionResult`
+
+Write several values in one packet and confirm the device applied them. Values that belong together (such as operation mode and power) should go out together: some units ignore one of them when they arrive as separate packets. `write_attribute_confirmed(message, value, ...)` does the same for a single value.
+
+```python
+from pysamsungnasa.protocol.enum import DataType, InOperationMode, InOperationPower
+from pysamsungnasa.protocol.factory.messages.indoor import InOperationModeMessage, InOperationPowerMessage
+
+result = await device.write_attributes_confirmed(
+    {InOperationModeMessage: InOperationMode.HEAT, InOperationPowerMessage: InOperationPower.ON_STATE_1},
+    mode=DataType.REQUEST,
+    verify=True,
+    verify_delay=1.0,   # the unit takes a moment to apply
+    verify_attempts=3,  # read back up to 3 times per send
+    retries=1,          # send once more if it still was not applied
+)
+if result.verified is False:
+    print("The unit did not apply the change:", result.device_value)
+```
+
+- `result.outcome`: the transport outcome of the last send (`"ack"`, `"nack"`, `"abandoned"`, `"timeout"`, ...).
+- `result.verified`: `True` when every value read back matches, `False` when the device still reports other values after the last send, `None` when not verified (no `verify`, a NACK, or a read-back the device did not answer; those are not resent).
+- `result.device_value`: the values read back, by message class.
+
+Values are compared with `BaseMessage.value_matches`: numbers within `verify_tolerance` (default 0.05), anything else by equality. Messages override it where the device reports an equivalent value, e.g. `InOperationPowerMessage` treats every "on" state as on.
+
 #### `async get_configuration() -> None`
 
 Request device FSV configuration from the device.
