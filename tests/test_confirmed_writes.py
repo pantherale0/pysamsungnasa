@@ -185,6 +185,18 @@ class TestMatchRules:
 
         assert result.verified is True
 
+    async def test_unrecognised_power_value_does_not_confirm_a_turn_on(self, unit_and_device):
+        unit, device = unit_and_device
+        unit.applies = [False, False]
+        unit.values[InOperationPowerMessage.MESSAGE_ID] = bytes([0xFF])
+
+        result = await device.write_attribute_confirmed(
+            InOperationPowerMessage, InOperationPower.ON_STATE_1, verify=True, retries=1
+        )
+
+        assert result.verified is False
+        assert len(unit.writes) == 2
+
     @pytest.mark.parametrize(
         ("expected", "reported", "matches"),
         [
@@ -192,6 +204,8 @@ class TestMatchRules:
             (InOperationPower.OFF, InOperationPower.OFF, True),
             (InOperationPower.OFF, InOperationPower.ON_STATE_1, False),
             (InOperationPower.ON_STATE_2, InOperationPower.OFF, False),
+            (InOperationPower.ON_STATE_1, None, False),
+            (InOperationPower.OFF, None, False),
         ],
     )
     def test_power_on_states_are_equivalent(self, expected, reported, matches):
@@ -212,6 +226,95 @@ class TestMatchRules:
     )
     def test_default_rule(self, expected, reported, tolerance, matches):
         assert InWaterOutletTargetTemperature.value_matches(expected, reported, tolerance=tolerance) is matches
+
+
+class TestSupersededByANewerWrite:
+    """A write that is still being verified must not overwrite a newer one."""
+
+    TARGET = InWaterOutletTargetTemperature
+
+    def written(self, unit):
+        message_id = self.TARGET.MESSAGE_ID
+        return [self.TARGET.parse_payload(w[message_id]).VALUE for w in unit.writes if message_id in w]
+
+    async def older_write(self, device, **kwargs):
+        task = asyncio.create_task(
+            device.write_attribute_confirmed(self.TARGET, 33.0, verify=True, retries=1, **kwargs)
+        )
+        await asyncio.sleep(0.01)  # sent and acknowledged, now waiting to read back
+        return task
+
+    async def test_newer_confirmed_write_is_not_overwritten(self, unit_and_device):
+        unit, device = unit_and_device
+        older = await self.older_write(device, verify_delay=0.05)
+
+        newer = await device.write_attribute_confirmed(self.TARGET, 35.0, verify=True)
+        result = await older
+
+        assert self.written(unit) == [33.0, 35.0]
+        assert newer.verified is True
+        assert result.outcome == "superseded"
+        assert result.verified is None
+
+    async def test_newer_plain_write_is_not_overwritten(self, unit_and_device):
+        unit, device = unit_and_device
+        older = await self.older_write(device, verify_delay=0.05)
+
+        await device.write_attribute(self.TARGET, 35.0)
+        result = await older
+
+        assert self.written(unit) == [33.0, 35.0]
+        assert result.outcome == "superseded"
+
+    async def test_newer_write_during_the_read_back_stops_the_resend(self, unit_and_device):
+        unit, device = unit_and_device
+        answer = unit.nasa_read
+        newer = []
+
+        async def write_while_reading(msgs, destination):
+            if not newer:
+                newer.append(True)
+                await device.write_attribute(self.TARGET, 35.0)
+            await answer(msgs, destination)
+
+        unit.nasa_read = write_while_reading
+
+        result = await device.write_attribute_confirmed(self.TARGET, 33.0, verify=True, retries=1)
+
+        assert self.written(unit) == [33.0, 35.0]
+        assert result.outcome == "superseded"
+
+    async def test_newer_write_to_one_of_several_values_stops_the_resend(self, unit_and_device):
+        unit, device = unit_and_device
+        unit.applies = [False]
+        older = asyncio.create_task(
+            device.write_attributes_confirmed(HEAT_ON, verify=True, verify_delay=0.05, retries=1)
+        )
+        await asyncio.sleep(0.01)
+
+        await device.write_attribute(InOperationPowerMessage, InOperationPower.OFF)
+        result = await older
+
+        assert len(unit.writes) == 2
+        assert result.outcome == "superseded"
+
+    @pytest.mark.parametrize("destination", [None, "200001"])
+    async def test_unrelated_write_does_not_stop_the_resend(self, unit_and_device, destination):
+        unit, device = unit_and_device
+        unit.applies = [False]
+        older = await self.older_write(device, verify_delay=0.05)
+
+        # Another message on this unit, or the same message on another unit.
+        if destination is None:
+            await device.write_attribute(InOperationPowerMessage, InOperationPower.ON_STATE_1)
+        else:
+            await device.write_attribute(self.TARGET, 35.0, destination=destination)
+            unit.values[self.TARGET.MESSAGE_ID] = self.TARGET.to_bytes(30.0)
+        result = await older
+
+        assert self.written(unit)[-1] == 33.0
+        assert result.outcome == "ack"
+        assert result.verified is True
 
 
 class TestWriteAttributeConfirmed:

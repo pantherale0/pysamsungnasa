@@ -121,8 +121,13 @@ class InOperationPowerMessage(EnumMessage):
 
     @classmethod
     def value_matches(cls, expected: Any, reported: Any, tolerance: float = 0.05) -> bool:
-        """Any "on" state confirms a turn-on: the unit may report another on state than the one written."""
-        return (reported == InOperationPower.OFF) == (expected == InOperationPower.OFF)
+        """Any "on" state confirms a turn-on: the unit may report another on state than the one written.
+
+        An unrecognised value confirms nothing.
+        """
+        if expected == InOperationPower.OFF:
+            return reported == InOperationPower.OFF
+        return reported in (InOperationPower.ON_STATE_1, InOperationPower.ON_STATE_2)
 
 
 class InOperationModeMessage(EnumMessage):

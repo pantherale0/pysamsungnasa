@@ -45,7 +45,8 @@ class TransactionResult:
       - ``"nack"``: the destination device rejected the write (transport NACK).
       - ``"abandoned"``: no acknowledgement arrived within the retry budget.
       - ``"timeout"``: the caller's timeout expired before any terminal state.
-      - ``"superseded"``: a newer write to the same message IDs took over.
+      - ``"superseded"``: a newer write to the same message IDs took over,
+        either before the ACK or while the value was still being verified.
       - ``"unconfirmed"``: the packet was sent but write-retry tracking is not
         available (e.g. write retries disabled), so no ACK correlation occurs.
       - ``"failed"``: the packet could not be encoded or queued.
@@ -94,6 +95,9 @@ class NasaDevice:
         # get_attribute(requires_read=True) to wait for a response that arrived
         # after the read request rather than trusting the cached attribute.
         self._attribute_times: dict[int, float] = {}
+        # Number of writes per (destination, message ID), so a confirmed write
+        # can tell that a newer one has taken over before it resends.
+        self._write_counts: dict[tuple[str, int], int] = {}
         packet_parser.add_device_handler(address, self.handle_packet)
 
     def add_device_callback(self, callback: Callable):
@@ -238,8 +242,13 @@ class NasaDevice:
                 raise ValueError(f"Message class {message_class} does not have a MESSAGE_ID.")
 
             messages.append(SendMessage(MESSAGE_ID=message_class.MESSAGE_ID, PAYLOAD=message_class.to_bytes(value)))
+        target = destination if destination is not None else self.address
+        # Counted before the first await, so a verifying write sees it at once.
+        for message in messages:
+            key = (target, message.MESSAGE_ID)
+            self._write_counts[key] = self._write_counts.get(key, 0) + 1
         await self._client.send_message(
-            destination=destination if destination is not None else self.address,
+            destination=target,
             request_type=mode,
             messages=messages,
             source=source,
@@ -357,6 +366,9 @@ class NasaDevice:
         reports other values, the write is sent again up to ``retries`` times.
         A read-back the device does not answer within ``verify_timeout``
         leaves ``verified`` as None and is not resent; a NACK is never resent.
+        If a newer write through this object touches any of the same messages
+        while this one is being verified, the outcome is ``"superseded"`` and
+        nothing more is sent, so the newer value is not overwritten.
 
         Args:
             attributes: Message classes mapped to the values to write (at most 10).
@@ -381,7 +393,16 @@ class NasaDevice:
         }
         loop = asyncio.get_running_loop()
         result = TransactionResult(outcome="failed")
+        target = destination if destination is not None else self.address
+        keys = [(target, message_class.MESSAGE_ID) for message_class in attributes]
+        ours: list[int] = []
+
+        def superseded() -> bool:
+            return [self._write_counts.get(key, 0) for key in keys] != ours
+
         for _send in range(retries + 1):
+            # The counts as they will be once this send has been counted.
+            ours = [self._write_counts.get(key, 0) + 1 for key in keys]
             completion: asyncio.Future = loop.create_future()
             await self.write_attributes(
                 attributes,
@@ -415,6 +436,9 @@ class NasaDevice:
                 ):
                     result.verified = True
                     return result
+                if superseded():
+                    # The unit shows something else because a newer write asked for it.
+                    return TransactionResult(outcome="superseded", device_value=reported)
             result.verified = False
         return result
 
