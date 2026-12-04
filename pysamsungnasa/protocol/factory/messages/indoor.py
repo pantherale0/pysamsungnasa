@@ -1,5 +1,7 @@
 """Messages from the indoor unit."""
 
+from typing import Any
+
 from ..types import (
     BoolMessage,
     EnumMessage,
@@ -116,6 +118,17 @@ class InOperationPowerMessage(EnumMessage):
     MESSAGE_ID = 0x4000
     MESSAGE_NAME = "Indoor Operation Power"
     MESSAGE_ENUM = InOperationPower
+
+    @classmethod
+    def value_matches(cls, expected: Any, reported: Any, tolerance: float = 0.05) -> bool:
+        """Any "on" state confirms a turn-on: the unit may report another on state than the one written.
+
+        An unrecognised value confirms nothing.
+        """
+        if expected == InOperationPower.OFF:
+            return reported == InOperationPower.OFF
+        on_states = (InOperationPower.ON_STATE_1, InOperationPower.ON_STATE_2)
+        return expected in on_states and reported in on_states
 
 
 class InOperationModeMessage(EnumMessage):

@@ -11,7 +11,7 @@ from inspect import iscoroutinefunction
 import serialx
 
 from .config import NasaConfig
-from .device import NasaDevice
+from .device import NasaDevice, WriteClaim
 from .helpers import bin2hex, hex2bin
 from .protocol.enum import DataType
 from .protocol.factory import build_message
@@ -63,6 +63,8 @@ class NasaClient:
         self._pending_reads: dict = {}  # Track pending read requests for retry logic
         self._queued_reads: dict = {}  # Queue of read requests per destination waiting to be sent
         self._pending_writes: dict = {}  # Track pending write requests for retry logic
+        # The latest write per (destination, message ID).
+        self._write_owners: dict[tuple[str, int], WriteClaim] = {}
 
         self._rx_event_handler = recv_event_handler
         self._tx_event_handler = send_event_handler
@@ -714,15 +716,21 @@ class NasaClient:
         messages: list[SendMessage] | None = None,
         source: str | None = None,
         completion_future: asyncio.Future | None = None,
+        claim: WriteClaim | None = None,
     ) -> int | bytes | None:
         """Send a message to the device using the client.
+
+        Any send other than a read takes ownership of its message IDs on the
+        destination. Older writes to any of them are superseded as a whole and
+        are not retried. Pass the same ``claim`` to send one logical write
+        again; once it has been superseded nothing is sent.
 
         When ``completion_future`` is provided and the message is a write
         (``DataType.WRITE`` or ``DataType.REQUEST`` with write retries enabled),
         the future resolves when the transaction reaches a terminal state:
         ``"ack"`` (device acknowledged), ``"nack"`` (device rejected),
         ``"abandoned"`` (retry budget exhausted), ``"superseded"`` (a newer
-        write to the same message IDs took over), ``"unconfirmed"`` (sent
+        write to any of the same messages took over), ``"unconfirmed"`` (sent
         without retry tracking) or ``"failed"`` (send error). It never resolves
         for fire-and-forget sends, keeping the existing API untouched.
         """
@@ -747,6 +755,14 @@ class NasaClient:
         source_address = source if source is not None else str(self._config.address)
         future_tracked = False
         try:
+            if request_type != DataType.READ:
+                if claim is not None and claim.superseded:
+                    self._complete_transaction_future(completion_future, "superseded")
+                    return None
+                claim = claim if claim is not None else WriteClaim()
+                # Before the first await, so older writes stop at once.
+                self._claim_messages(destination_address, messages, claim)
+
             packet_number = await self.send_command(
                 [
                     build_message(
@@ -757,6 +773,11 @@ class NasaClient:
                     )
                 ],
             )
+
+            if claim is not None and claim.superseded:
+                # A newer write started while this one was being queued.
+                self._complete_transaction_future(completion_future, "superseded")
+                return packet_number
 
             # Track requests for retry logic if enabled.
             # If an entry already exists for the same payload (retry manager resend),
@@ -784,6 +805,7 @@ class NasaClient:
                             "next_retry_time": current_time + self._config.write_retry_interval,
                             "retry_interval": self._config.write_retry_interval,
                             "completion_future": completion_future,
+                            "claim": claim,
                         }
                     else:
                         # Same message IDs can be a retry of the same payload, or a new
@@ -794,6 +816,7 @@ class NasaClient:
                             existing_write.get("messages")
                         ) == self._write_payload_fingerprint(messages)
                         previous_packet = existing_write.get("packet_number")
+                        existing_write["claim"] = claim
                         existing_write["destination"] = destination_address
                         existing_write["message_ids"] = message_ids
                         existing_write["messages"] = messages
@@ -906,6 +929,32 @@ class NasaClient:
         if not messages:
             return ()
         return tuple(sorted((msg.MESSAGE_ID, bytes(msg.PAYLOAD)) for msg in messages))
+
+    def _claim_messages(self, destination: str, messages: list[SendMessage], claim: WriteClaim) -> None:
+        """Give ``claim`` these messages and end the writes that held any of them."""
+        for message in messages:
+            key = (destination, message.MESSAGE_ID)
+            owner = self._write_owners.get(key)
+            if owner is not None and owner is not claim:
+                owner.superseded = True
+            self._write_owners[key] = claim
+
+        fingerprint = self._write_payload_fingerprint(messages)
+        for write_key, write_info in list(self._pending_writes.items()):
+            older = write_info.get("claim")
+            if older is None or not older.superseded:
+                continue
+            self._complete_transaction_future(write_info.get("completion_future"), "superseded")
+            same_write = (
+                write_info["destination"] == destination
+                and self._write_payload_fingerprint(write_info.get("messages")) == fingerprint
+            )
+            if same_write:
+                # Identical values again: keep the attempts and packet numbers.
+                write_info["completion_future"] = None
+                write_info["claim"] = claim
+            else:
+                del self._pending_writes[write_key]
 
     @staticmethod
     def _tracked_write_packet_numbers(write_info: dict) -> set[int]:
@@ -1196,6 +1245,7 @@ class NasaClient:
                                 destination=write_info["destination"],
                                 request_type=write_info["data_type"],
                                 messages=write_info["messages"],
+                                claim=write_info.get("claim"),
                             )
                         except Exception as e:
                             _LOGGER.error("Error retrying write request: %s", e)

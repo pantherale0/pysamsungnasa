@@ -71,6 +71,21 @@ class BaseMessage(ABC):
         }
 
     @classmethod
+    def value_matches(cls, expected: Any, reported: Any, tolerance: float = 0.05) -> bool:
+        """Return True when a reported value confirms that ``expected`` was applied.
+
+        Numbers match within ``tolerance``; anything else (including bools)
+        must be equal. Messages whose device reports an equivalent but
+        different value override this.
+        """
+        # bool is a subclass of int but compares by equality, not tolerance.
+        expected_numeric = isinstance(expected, (int, float)) and not isinstance(expected, bool)
+        reported_numeric = isinstance(reported, (int, float)) and not isinstance(reported, bool)
+        if expected_numeric and reported_numeric:
+            return abs(float(reported) - float(expected)) <= tolerance
+        return bool(reported == expected)
+
+    @classmethod
     def parse_payload(cls, payload: bytes) -> BaseMessage:
         """Parse the payload into a message instance."""
         raise NotImplementedError("parse_payload must be implemented in subclasses.")
