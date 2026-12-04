@@ -196,6 +196,10 @@ if result.verified is False:
 
 Values are compared with `BaseMessage.value_matches`: numbers within `verify_tolerance` (default 0.05), anything else by equality. Messages override it where the device reports an equivalent value, e.g. `InOperationPowerMessage` treats every "on" state as on.
 
+The newest write wins. If another write to any of the same messages on the same destination starts through the same client (from any `NasaDevice`, or `client.send_message`) before this one has finished, `result.outcome` is `"superseded"` and nothing more is sent for any of its messages. This includes values the newer write did not set.
+
+Read-backs come from this device, so `verify=True` with a `destination` other than its own address raises `ValueError` before anything is sent.
+
 #### `async get_configuration() -> None`
 
 Request device FSV configuration from the device.

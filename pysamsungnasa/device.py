@@ -36,6 +36,17 @@ def message_id_of(message: type[BaseMessage]) -> int:
     return message.MESSAGE_ID
 
 
+@dataclass(eq=False)
+class WriteClaim:
+    """Ownership of the messages one logical write sets, kept across its resends.
+
+    The client marks it superseded when a newer write to any of the same
+    messages on the same destination starts; nothing more is sent for it.
+    """
+
+    superseded: bool = False
+
+
 @dataclass
 class TransactionResult:
     """Outcome of a confirmed NASA write transaction.
@@ -45,7 +56,7 @@ class TransactionResult:
       - ``"nack"``: the destination device rejected the write (transport NACK).
       - ``"abandoned"``: no acknowledgement arrived within the retry budget.
       - ``"timeout"``: the caller's timeout expired before any terminal state.
-      - ``"superseded"``: a newer write to the same message IDs took over,
+      - ``"superseded"``: a newer write to any of the same messages took over,
         either before the ACK or while the value was still being verified.
       - ``"unconfirmed"``: the packet was sent but write-retry tracking is not
         available (e.g. write retries disabled), so no ACK correlation occurs.
@@ -95,9 +106,6 @@ class NasaDevice:
         # get_attribute(requires_read=True) to wait for a response that arrived
         # after the read request rather than trusting the cached attribute.
         self._attribute_times: dict[int, float] = {}
-        # Number of writes per (destination, message ID), so a confirmed write
-        # can tell that a newer one has taken over before it resends.
-        self._write_counts: dict[tuple[str, int], int] = {}
         packet_parser.add_device_handler(address, self.handle_packet)
 
     def add_device_callback(self, callback: Callable):
@@ -233,6 +241,20 @@ class NasaDevice:
         Raises:
             ValueError: If more than 10 messages or message class lacks MESSAGE_ID
         """
+        await self._send_attributes(
+            attributes, mode=mode, source=source, destination=destination, completion_future=completion_future
+        )
+
+    async def _send_attributes(
+        self,
+        attributes: dict[type[BaseMessage], Any],
+        mode: DataType,
+        source: str | None,
+        destination: str | None,
+        completion_future: asyncio.Future | None,
+        claim: WriteClaim | None = None,
+    ):
+        """`write_attributes`, optionally as one send of a longer-lived claim."""
         if len(attributes) > 10:
             raise ValueError(f"Cannot write more than 10 messages in one packet, got {len(attributes)}")
 
@@ -242,17 +264,13 @@ class NasaDevice:
                 raise ValueError(f"Message class {message_class} does not have a MESSAGE_ID.")
 
             messages.append(SendMessage(MESSAGE_ID=message_class.MESSAGE_ID, PAYLOAD=message_class.to_bytes(value)))
-        target = destination if destination is not None else self.address
-        # Counted before the first await, so a verifying write sees it at once.
-        for message in messages:
-            key = (target, message.MESSAGE_ID)
-            self._write_counts[key] = self._write_counts.get(key, 0) + 1
         await self._client.send_message(
-            destination=target,
+            destination=destination if destination is not None else self.address,
             request_type=mode,
             messages=messages,
             source=source,
             completion_future=completion_future,
+            **({} if claim is None else {"claim": claim}),
         )
 
     async def write_attribute(
@@ -366,9 +384,10 @@ class NasaDevice:
         reports other values, the write is sent again up to ``retries`` times.
         A read-back the device does not answer within ``verify_timeout``
         leaves ``verified`` as None and is not resent; a NACK is never resent.
-        If a newer write through this object touches any of the same messages
-        while this one is being verified, the outcome is ``"superseded"`` and
-        nothing more is sent, so the newer value is not overwritten.
+        If a newer write to any of the same messages on the same destination
+        starts through the same client before this one has finished, the
+        outcome is ``"superseded"`` and nothing more is sent for any of this
+        write's messages, so the newer value is not overwritten.
 
         Args:
             attributes: Message classes mapped to the values to write (at most 10).
@@ -378,39 +397,39 @@ class NasaDevice:
             verify_timeout: Seconds to wait for each read-back.
             verify_tolerance: Absolute tolerance when comparing numeric values.
             source: Optional source address override.
-            destination: Optional destination address override.
+            destination: Optional destination address override. Read-backs come
+                from this device, so ``verify=True`` allows no other address.
             verify_delay: Seconds to wait before each read-back.
             verify_attempts: Read-backs per send before the write counts as not applied.
             retries: Times to send the write again when the device did not apply it.
+
+        Raises:
+            ValueError: If ``verify=True`` and ``destination`` is another device.
 
         Returns:
             A `TransactionResult`; ``device_value`` maps each message class to
             the value read back.
         """
+        if verify and destination is not None and destination != self.address:
+            raise ValueError(
+                f"Cannot verify a write to destination {destination} from device {self.address}; "
+                "write through the destination's own NasaDevice."
+            )
         expected = {
             message_class: message_class.parse_payload(message_class.to_bytes(value)).VALUE
             for message_class, value in attributes.items()
         }
         loop = asyncio.get_running_loop()
         result = TransactionResult(outcome="failed")
-        target = destination if destination is not None else self.address
-        keys = [(target, message_class.MESSAGE_ID) for message_class in attributes]
-        ours: list[int] = []
+        claim = WriteClaim()
 
-        def superseded() -> bool:
-            return [self._write_counts.get(key, 0) for key in keys] != ours
+        def superseded(reported: Any = None) -> TransactionResult:
+            return TransactionResult(outcome="superseded", device_value=reported)
 
         for _send in range(retries + 1):
-            # The counts as they will be once this send has been counted.
-            ours = [self._write_counts.get(key, 0) + 1 for key in keys]
             completion: asyncio.Future = loop.create_future()
-            await self.write_attributes(
-                attributes,
-                mode=mode,
-                source=source,
-                destination=destination,
-                completion_future=completion,
-            )
+            # The client refuses to send a superseded claim again.
+            await self._send_attributes(attributes, mode, source, destination, completion, claim)
             try:
                 outcome = await asyncio.wait_for(completion, timeout=timeout)
             except TimeoutError:
@@ -424,9 +443,16 @@ class NasaDevice:
             if not verify or outcome not in ("ack", "abandoned"):
                 return result
             for _read in range(verify_attempts):
+                if claim.superseded:
+                    return superseded(result.device_value)
                 if verify_delay:
                     await asyncio.sleep(verify_delay)
+                    if claim.superseded:
+                        return superseded(result.device_value)
                 reported = await self._read_back(expected, verify_timeout)
+                # Checked first: a newer write makes any match or mismatch meaningless.
+                if claim.superseded:
+                    return superseded(reported)
                 if reported is None:
                     return result  # unanswered: unverified, and resending would not tell us more
                 result.device_value = reported
@@ -436,9 +462,6 @@ class NasaDevice:
                 ):
                     result.verified = True
                     return result
-                if superseded():
-                    # The unit shows something else because a newer write asked for it.
-                    return TransactionResult(outcome="superseded", device_value=reported)
             result.verified = False
         return result
 

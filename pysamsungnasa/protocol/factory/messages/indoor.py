@@ -127,7 +127,8 @@ class InOperationPowerMessage(EnumMessage):
         """
         if expected == InOperationPower.OFF:
             return reported == InOperationPower.OFF
-        return reported in (InOperationPower.ON_STATE_1, InOperationPower.ON_STATE_2)
+        on_states = (InOperationPower.ON_STATE_1, InOperationPower.ON_STATE_2)
+        return expected in on_states and reported in on_states
 
 
 class InOperationModeMessage(EnumMessage):

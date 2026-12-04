@@ -86,6 +86,8 @@ await client.send_message(
 - `request_type` (DataType) - Type of request (REQUEST, WRITE, READ, etc.)
 - `messages` (list[SendMessage]) - Messages to send
 
+A new write ends any older unacknowledged write to one of the same messages on that destination: the older packet is not retried, including its other messages.
+
 #### `async nasa_read(msgs, destination)`
 
 Send a read request to read device attributes.
