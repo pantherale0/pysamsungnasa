@@ -1289,6 +1289,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#async-write_attributes_confirmedattributes-dicttypebasemessage-any-transactionresult" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        async write_attributes_confirmed(attributes: dict[type[BaseMessage], Any], ...) -&gt; TransactionResult
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#async-get_configuration-none" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1871,6 +1882,30 @@
 <p>End a subscription made with <code>subscribe_message</code>. Unsubscribing a callback that is not subscribed does nothing.</p>
 <div class="highlight"><pre><span></span><code><span class="n">device</span><span class="o">.</span><span class="n">unsubscribe_message</span><span class="p">(</span><span class="n">InOperationPowerMessage</span><span class="p">,</span> <span class="n">on_power</span><span class="p">)</span>
 </code></pre></div>
+<h4 id="async-write_attributes_confirmedattributes-dicttypebasemessage-any-transactionresult"><code>async write_attributes_confirmed(attributes: dict[type[BaseMessage], Any], ...) -&gt; TransactionResult</code><a class="headerlink" href="#async-write_attributes_confirmedattributes-dicttypebasemessage-any-transactionresult" title="Permanent link">&para;</a></h4>
+<p>Write several values in one packet and confirm the device applied them. Values that belong together (such as operation mode and power) should go out together: some units ignore one of them when they arrive as separate packets. <code>write_attribute_confirmed(message, value, ...)</code> does the same for a single value.</p>
+<div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">pysamsungnasa.protocol.enum</span><span class="w"> </span><span class="kn">import</span> <span class="n">DataType</span><span class="p">,</span> <span class="n">InOperationMode</span><span class="p">,</span> <span class="n">InOperationPower</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">pysamsungnasa.protocol.factory.messages.indoor</span><span class="w"> </span><span class="kn">import</span> <span class="n">InOperationModeMessage</span><span class="p">,</span> <span class="n">InOperationPowerMessage</span>
+
+<span class="n">result</span> <span class="o">=</span> <span class="k">await</span> <span class="n">device</span><span class="o">.</span><span class="n">write_attributes_confirmed</span><span class="p">(</span>
+    <span class="p">{</span><span class="n">InOperationModeMessage</span><span class="p">:</span> <span class="n">InOperationMode</span><span class="o">.</span><span class="n">HEAT</span><span class="p">,</span> <span class="n">InOperationPowerMessage</span><span class="p">:</span> <span class="n">InOperationPower</span><span class="o">.</span><span class="n">ON_STATE_1</span><span class="p">},</span>
+    <span class="n">mode</span><span class="o">=</span><span class="n">DataType</span><span class="o">.</span><span class="n">REQUEST</span><span class="p">,</span>
+    <span class="n">verify</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+    <span class="n">verify_delay</span><span class="o">=</span><span class="mf">1.0</span><span class="p">,</span>   <span class="c1"># the unit takes a moment to apply</span>
+    <span class="n">verify_attempts</span><span class="o">=</span><span class="mi">3</span><span class="p">,</span>  <span class="c1"># read back up to 3 times per send</span>
+    <span class="n">retries</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span>          <span class="c1"># send once more if it still was not applied</span>
+<span class="p">)</span>
+<span class="k">if</span> <span class="n">result</span><span class="o">.</span><span class="n">verified</span> <span class="ow">is</span> <span class="kc">False</span><span class="p">:</span>
+    <span class="nb">print</span><span class="p">(</span><span class="s2">"The unit did not apply the change:"</span><span class="p">,</span> <span class="n">result</span><span class="o">.</span><span class="n">device_value</span><span class="p">)</span>
+</code></pre></div>
+<ul>
+<li><code>result.outcome</code>: the transport outcome of the last send (<code>"ack"</code>, <code>"nack"</code>, <code>"abandoned"</code>, <code>"timeout"</code>, ...).</li>
+<li><code>result.verified</code>: <code>True</code> when every value read back matches, <code>False</code> when the device still reports other values after the last send, <code>None</code> when not verified (no <code>verify</code>, a NACK, or a read-back the device did not answer; those are not resent).</li>
+<li><code>result.device_value</code>: the values read back, by message class.</li>
+</ul>
+<p>Values are compared with <code>BaseMessage.value_matches</code>: numbers within <code>verify_tolerance</code> (default 0.05), anything else by equality. Messages override it where the device reports an equivalent value, e.g. <code>InOperationPowerMessage</code> treats every "on" state as on.</p>
+<p>The newest write wins. If another write to any of the same messages on the same destination starts through the same client (from any <code>NasaDevice</code>, or <code>client.send_message</code>) before this one has finished, <code>result.outcome</code> is <code>"superseded"</code> and nothing more is sent for any of its messages. This includes values the newer write did not set.</p>
+<p>Read-backs come from this device, so <code>verify=True</code> with a <code>destination</code> other than its own address raises <code>ValueError</code> before anything is sent.</p>
 <h4 id="async-get_configuration-none"><code>async get_configuration() -&gt; None</code><a class="headerlink" href="#async-get_configuration-none" title="Permanent link">&para;</a></h4>
 <p>Request device FSV configuration from the device.</p>
 <div class="highlight"><pre><span></span><code><span class="c1"># Request configuration</span>

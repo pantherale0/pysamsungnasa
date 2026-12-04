@@ -1591,6 +1591,7 @@
 - <code>destination</code> (str | NasaDevice) - Target device address or NasaDevice object
 - <code>request_type</code> (DataType) - Type of request (REQUEST, WRITE, READ, etc.)
 - <code>messages</code> (list[SendMessage]) - Messages to send</p>
+<p>A new write ends any older unacknowledged write to one of the same messages on that destination: the older packet is not retried, including its other messages.</p>
 <h4 id="async-nasa_readmsgs-destination"><code>async nasa_read(msgs, destination)</code><a class="headerlink" href="#async-nasa_readmsgs-destination" title="Permanent link">&para;</a></h4>
 <p>Send a read request to read device attributes.</p>
 <div class="highlight"><pre><span></span><code><span class="k">await</span> <span class="n">client</span><span class="o">.</span><span class="n">nasa_read</span><span class="p">(</span>
