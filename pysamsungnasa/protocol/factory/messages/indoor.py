@@ -2713,6 +2713,29 @@ class InFsv5021(BasicTemperatureMessage):
     # Unsigned positive-only setpoint (0-40°C): 0xFFFF can only mean "unavailable".
     NULL_UINT_MAX = True
 
+    @classmethod
+    def parse_payload(cls, payload: bytes) -> "InFsv5021":
+        """Parse the offset, including the whole-degree high-byte form.
+
+        Some indoor units (seen on an EHS mono with the C-Kit controller) send
+        this setting as whole degrees in the high byte, e.g. 5°C as 0x0500,
+        which the standard 0.1°C scaling reads as 128.0°C. The setting is a
+        whole number of degrees from 0 to 40, so a 2-byte payload with a zero
+        low byte whose standard reading is out of range or fractional can only
+        be that form.
+        """
+        message = super().parse_payload(payload)
+        value = message.VALUE
+        if (
+            value is not None
+            and len(payload) == 2
+            and payload[1] == 0
+            and 1 <= payload[0] <= 40
+            and (value > 40 or value != int(value))
+        ):
+            return cls(value=float(payload[0]), raw_payload=payload)
+        return message
+
 
 class InWaterLawTargetTemperature(BasicTemperatureMessage):
     """Parser for message 0x427F (Water Law Target Temperature).
