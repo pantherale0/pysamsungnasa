@@ -52,7 +52,7 @@ test = [
     "pytest-asyncio==1.5.0",
     "pytest==9.2.0",
     "pytest-github-actions-annotate-failures",
-    "shellcheck-py==0.11.0.1"
+    "shellcheck-py==0.12.0.1"
 ]
 
 [project.urls]
