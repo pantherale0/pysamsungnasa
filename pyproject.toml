@@ -44,7 +44,7 @@ test = [
     "flake8",
     "flake8-pyproject",
     "pre-commit==4.7.0",
-    "pylint==4.2.0",
+    "pylint==4.2.1",
     "pylint_junit",
     "pytest-cov==7.1.0",
     "pytest-mock<3.17.1",
